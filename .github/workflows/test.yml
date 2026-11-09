@@ -55,7 +55,7 @@ jobs:
             -e GOOGLE_API_KEY \
             -e AZURE_MAPS_KEY \
             -e CESIUM_ION_TOKEN \
-            -e BASE_LAYER_PROVIDER \
+            -e BASE_LAYER_PROVIDER=azure-maps \
             -v "${{ github.workspace }}/output:/app/output" \
             -v "/tmp/target-job.json:/tmp/target-job.json:ro" \
             rpp-renderer:ci \
