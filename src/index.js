@@ -15,10 +15,11 @@ const PORT = process.env.PORT || 9876;
 const args = process.argv.slice(2);
 const globalFast = args.includes('--fast');
 const globalSkipValidation = args.includes('--no-validate');
+const globalRoadLabels = args.includes('--road-labels');
 const progressFlagIndex = args.indexOf('--progress-file');
 const globalProgressPath = progressFlagIndex !== -1 ? args[progressFlagIndex + 1] : null;
 
-console.log(`[Config] Global Flags: fast=${globalFast}, skipValidation=${globalSkipValidation}, progressFile=${globalProgressPath}`);
+console.log(`[Config] Global Flags: fast=${globalFast}, skipValidation=${globalSkipValidation}, roadLabels=${globalRoadLabels || String(process.env.ENABLE_ROAD_LABELS || '').trim().toLowerCase() === 'true'}, progressFile=${globalProgressPath}`);
 
 app.use(express.json());
 
@@ -129,10 +130,14 @@ app.post('/render', async (req, res) => {
                     }
                 };
 
-                // Pass the fast/skipValidation options from the query/body if available, falling back to global defaults
+                // Pass the fast/skipValidation/roadLabels options from the query/body if available, falling back to global defaults
+                const roadLabelsRequested = (req.query['road-labels'] !== undefined && String(req.query['road-labels']).trim().toLowerCase() !== 'false')
+                    || req.body.roadLabels === true
+                    || globalRoadLabels;
                 const renderOptions = {
                     fast: !!req.query.fast || !!req.body.fast || globalFast,
-                    skipValidation: !!req.query['no-validate'] || !!req.body.skipValidation || globalSkipValidation
+                    skipValidation: !!req.query['no-validate'] || !!req.body.skipValidation || globalSkipValidation,
+                    roadLabels: req.body.roadLabels === false ? false : (roadLabelsRequested ? true : undefined)
                 };
                 const renderResult = await renderPropertyPhoto(job, progressHandler, renderOptions);
                 

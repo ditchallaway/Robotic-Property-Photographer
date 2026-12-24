@@ -5,7 +5,7 @@ window.addEventListener('load', async function() {
     try {
         const response = await fetch('/api/job');
         const data = await response.json();
-        const { job, googleApiKey, baseLayerProvider, azureMapsKey, cesiumIonToken } = data;
+        const { job, roads, metadata, roadLabelsEnabled, googleApiKey, baseLayerProvider, azureMapsKey, cesiumIonToken } = data;
         const { centroid, elevation, boundaryRings } = job;
 
         const provider = baseLayerProvider || 'google-3d';
@@ -202,6 +202,39 @@ window.addEventListener('load', async function() {
         
         console.log("[Cesium] Scene setup complete. Nudging for first render...");
         viewer.scene.render();
+
+        // Thread optional roads[] and metadata for separate read-only projection pass.
+        // Base map pass remains untouched (no road entities or DOM overlays added).
+        const jobRoadContext = window.RoadLabels
+            ? window.RoadLabels.extractRoadContext(job)
+            : { roads: [], metadata: { geometryOk: false }, geometryOk: false };
+        const resolvedRoads = Array.isArray(roads) ? roads : jobRoadContext.roads;
+        const resolvedMetadata = (metadata && typeof metadata === 'object' && !Array.isArray(metadata))
+            ? Object.assign({}, jobRoadContext.metadata, metadata)
+            : jobRoadContext.metadata;
+        const resolvedGeometryOk = typeof resolvedMetadata.geometryOk === 'boolean'
+            ? resolvedMetadata.geometryOk === true
+            : jobRoadContext.geometryOk;
+        window.roadLabelContext = {
+            enabled: Boolean(roadLabelsEnabled),
+            roads: resolvedRoads,
+            metadata: Object.assign({}, resolvedMetadata, { geometryOk: resolvedGeometryOk }),
+            geometryOk: resolvedGeometryOk
+        };
+        window.projectRoadLabels = function(opts) {
+            var ctx = window.roadLabelContext;
+            if (!ctx || !ctx.enabled || !ctx.geometryOk || !Array.isArray(ctx.roads) || ctx.roads.length === 0) {
+                return [];
+            }
+            if (!window.RoadLabels || typeof window.RoadLabels.projectRoadLabels !== 'function') {
+                return [];
+            }
+            return window.RoadLabels.projectRoadLabels(viewer, ctx.roads, Object.assign({}, opts, {
+                geometryOk: ctx.geometryOk,
+                defaultElevation: elev,
+                Cesium: window.Cesium
+            }));
+        };
         
         // Finalize initialization - this signals the renderer script to begin
         window.viewer = viewer;

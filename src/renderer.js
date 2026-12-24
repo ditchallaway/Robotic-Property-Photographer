@@ -4,6 +4,8 @@ const http = require('http');
 const path = require('path');
 const express = require('express');
 const config = require('./config');
+const { extractRoadContext } = require('../public/roadLabels');
+const { compositeRoadLabels } = require('../lib/roadLabelOverlay');
 
 /**
  * Black-frame detection using pixel density analysis
@@ -112,6 +114,14 @@ function getShotsForSnapshotMode(snapshotMode = process.env.SNAPSHOT_MODE) {
     return SHOTS;
 }
 
+function resolveRoadLabelsEnabled(options = {}, env = process.env) {
+    if (typeof options.roadLabels === 'boolean') {
+        return options.roadLabels;
+    }
+
+    return String(env.ENABLE_ROAD_LABELS || '').trim().toLowerCase() === 'true';
+}
+
 async function renderPropertyPhoto(job, onProgress = () => {}, options = {}) {
     const { centroid, elevation, boundaryOuter, acreage } = job;
     
@@ -173,12 +183,22 @@ async function renderPropertyPhoto(job, onProgress = () => {}, options = {}) {
             // Serve the static render HTML and all assets in the public directory.
             // This includes app.js, config.js, and Cesium library assets.
             // Uses a fixed port (ASSET_SERVER_PORT) so no new OS port is allocated per job.
+            const roadLabelsEnabled = resolveRoadLabelsEnabled(options);
+            const roadContext = extractRoadContext(job);
+            const shouldProjectRoadLabels = roadLabelsEnabled && roadContext.geometryOk && roadContext.roads.length > 0;
+            if (roadLabelsEnabled) {
+                console.log(`[Renderer] Road labels enabled (geometryOk: ${roadContext.geometryOk}, roads: ${roadContext.roads.length}, active: ${shouldProjectRoadLabels})`);
+            }
+
             const assetApp = express();
             
             // Allow the job data to be fetched by the browser app
             assetApp.get('/api/job', (req, res) => {
                 res.json({
                     job,
+                    roads: roadContext.roads,
+                    metadata: roadContext.metadata,
+                    roadLabelsEnabled,
                     googleApiKey: (process.env.GOOGLE_API_KEY || '').trim(),
                     baseLayerProvider: config.BASE_LAYER_PROVIDER,
                     azureMapsKey: (config.AZURE_MAPS_KEY || '').trim(),
@@ -363,8 +383,24 @@ async function renderPropertyPhoto(job, onProgress = () => {}, options = {}) {
                 console.log(`[Renderer] [${elapsed()}] Viewport resized to 2048×1536 (${((Date.now()-resizeStart)/1000).toFixed(1)}s)`);
 
                 const ssStart = Date.now();
-                const buffer = await page.screenshot({ type: 'png' });
-                console.log(`[Renderer] [${elapsed()}] Screenshot captured for ${shot.id} (${((Date.now()-ssStart)/1000).toFixed(1)}s, ${(buffer.length/1024).toFixed(0)}KB)`);
+                const baseBuffer = await page.screenshot({ type: 'png' });
+                console.log(`[Renderer] [${elapsed()}] Screenshot captured for ${shot.id} (${((Date.now()-ssStart)/1000).toFixed(1)}s, ${(baseBuffer.length/1024).toFixed(0)}KB)`);
+
+                // Project road labels at the exact 2048x1536 capture viewport BEFORE shrinking back down
+                let projectedRoadLabels = [];
+                if (shouldProjectRoadLabels) {
+                    projectedRoadLabels = await page.evaluate(function(projectionOptions) {
+                        return typeof window.projectRoadLabels === 'function'
+                            ? window.projectRoadLabels(projectionOptions)
+                            : [];
+                    }, {
+                        width: 2048,
+                        height: 1536,
+                        shotId: shot.id,
+                        heading: shot.heading,
+                        pitch: shot.pitch
+                    });
+                }
 
                 // Shrink back down for the next shot's tile loading loop
                 await page.setViewport({ width: 512, height: 384 });
@@ -374,9 +410,15 @@ async function renderPropertyPhoto(job, onProgress = () => {}, options = {}) {
                 } else {
                     const bfStart = Date.now();
                     onProgress(progressBase + (70 / shots.length * 0.8), `Validating shot: ${shot.id}`);
-                    const isBlack = await detectBlackFrame(buffer);
+                    const isBlack = await detectBlackFrame(baseBuffer);
                     console.log(`[Renderer] [${elapsed()}] Black-frame check for ${shot.id} (${((Date.now()-bfStart)/1000).toFixed(1)}s)`);
                     if (isBlack) throw new Error('Black-frame detected on shot ' + shot.id);
+                }
+
+                let buffer = baseBuffer;
+                if (shouldProjectRoadLabels && projectedRoadLabels.length > 0) {
+                    buffer = await compositeRoadLabels(baseBuffer, projectedRoadLabels, { width: 2048, height: 1536 });
+                    console.log(`[Renderer] [${elapsed()}] Composited ${projectedRoadLabels.length} road label${projectedRoadLabels.length === 1 ? '' : 's'} onto ${shot.id}`);
                 }
 
                 const totalShotMs = Date.now() - shotStart;
@@ -444,5 +486,6 @@ module.exports = {
     launchBrowser,
     detectBlackFrame,
     resolveSnapshotMode,
-    getShotsForSnapshotMode
+    getShotsForSnapshotMode,
+    resolveRoadLabelsEnabled
 };

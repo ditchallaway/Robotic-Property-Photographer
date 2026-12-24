@@ -16,6 +16,11 @@ on:
         required: false
         default: 'full'
         type: string
+      enable_road_labels:
+        description: 'Enable deterministic road-label overlay pass (off by default)'
+        required: false
+        default: false
+        type: boolean
   repository_dispatch:
 
 
@@ -31,11 +36,19 @@ jobs:
       - name: Build renderer image
         run: docker build -t rpp-renderer:ci .
 
+      - name: Run unit and road-label A/B tests
+        run: |
+          set -euo pipefail
+          docker run --rm rpp-renderer:ci node tests/job-parser.cjs
+          docker run --rm rpp-renderer:ci node tests/snapshot-mode.js
+          docker run --rm rpp-renderer:ci node tests/road-labels-ab.cjs
+
       - name: Run render job (no /app bind mount)
         env:
           JOB_JSON: ${{ inputs.job_json || github.event.client_payload.job_json }}
           RESUME_URL: ${{ inputs.resumeUrl || github.event.client_payload.resumeUrl }}
           SNAPSHOT_MODE: ${{ inputs.snapshot_mode || github.event.client_payload.snapshot_mode || 'full' }}
+          ENABLE_ROAD_LABELS: ${{ inputs.enable_road_labels || github.event.client_payload.enable_road_labels || 'false' }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           AZURE_MAPS_KEY: ${{ secrets.AZURE_MAPS_KEY }}
           CESIUM_ION_TOKEN: ${{ secrets.CESIUM_ION_TOKEN }}
@@ -52,6 +65,7 @@ jobs:
 
           docker run --rm \
             -e SNAPSHOT_MODE \
+            -e ENABLE_ROAD_LABELS \
             -e GOOGLE_API_KEY \
             -e AZURE_MAPS_KEY \
             -e CESIUM_ION_TOKEN \

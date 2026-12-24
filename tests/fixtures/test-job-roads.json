@@ -1,0 +1,82 @@
+{
+  "acres": "6.5",
+  "owner": "KISTING, WARREN V & MARIA T",
+  "elevation": 655,
+  "lat": "48.332259",
+  "lon": "-116.486948",
+  "county": "Bonner County",
+  "customer_id": "cust_12345",
+  "order_id": "order_12345_roads",
+  "is_test": true,
+  "boundary": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [-116.4868255, 48.3317135],
+        [-116.485553, 48.3317135],
+        [-116.4855585, 48.332807],
+        [-116.488335, 48.3328055],
+        [-116.488341, 48.332094],
+        [-116.4883485, 48.3317135],
+        [-116.4868255, 48.3317135]
+      ]
+    ]
+  },
+  "metadata": {
+    "geometryOk": true,
+    "source": "osm-way-highway"
+  },
+  "roads": [
+    {
+      "id": "way/101",
+      "name": "Prairie Street",
+      "ref": "IL 26",
+      "highway": "secondary",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-116.4888, 48.33290],
+          [-116.4869, 48.33290],
+          [-116.4850, 48.33290]
+        ]
+      }
+    },
+    {
+      "id": "way/102",
+      "ref": "County Rd 14",
+      "highway": "tertiary",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-116.48535, 48.33130],
+          [-116.48535, 48.33225],
+          [-116.48535, 48.33320]
+        ]
+      }
+    },
+    {
+      "id": "way/103",
+      "alt_name": "Old Mill Lane",
+      "highway": "residential",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-116.4886, 48.33155],
+          [-116.4872, 48.33155],
+          [-116.4858, 48.33155]
+        ]
+      }
+    },
+    {
+      "id": "way/104",
+      "highway": "service",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-116.4878, 48.3319],
+          [-116.4862, 48.3325]
+        ]
+      }
+    }
+  ]
+}

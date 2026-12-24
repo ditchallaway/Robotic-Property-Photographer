@@ -25,6 +25,11 @@
       "enum": ["overhead_only", "overhead_north", "all"],
       "default": "all",
       "$comment": "overhead_only → 1 shot (overhead); overhead_north → 2 shots (overhead, north); all → 5 shots (overhead, north, east, south, west)"
+    },
+    "enable_road_labels": {
+      "description": "Controls whether the deterministic road-label overlay pass is enabled. Defaults to false.",
+      "type": "boolean",
+      "default": false
     }
   },
   "additionalProperties": false
