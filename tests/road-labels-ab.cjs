@@ -133,7 +133,8 @@ async function runOfflineAbTest() {
         geometryOk: ctxOk.geometryOk,
         width: WIDTH,
         height: HEIGHT,
-        defaultElevation: job.elevation
+        defaultElevation: job.elevation,
+        centroid: job.centroid
     });
     assert.strictEqual(placements.length, 3, 'expected 3 labeled roads (unnamed way excluded)');
     assert.deepStrictEqual(
@@ -146,9 +147,44 @@ async function runOfflineAbTest() {
         geometryOk: ctxOk.geometryOk,
         width: WIDTH,
         height: HEIGHT,
-        defaultElevation: job.elevation
+        defaultElevation: job.elevation,
+        centroid: job.centroid
     });
     assert.deepStrictEqual(placements, placementsRepeat, 'projection must be deterministic');
+
+    // 5b. Proximity-priority check: closer shorter side road beats farther longer segment with same name
+    const dupRoads = [
+        {
+            id: 'way/far_long',
+            name: 'County Road 276',
+            geometry: {
+                type: 'LineString',
+                coordinates: [
+                    [-116.4889, 48.33315],
+                    [-116.4851, 48.33315]
+                ]
+            }
+        },
+        {
+            id: 'way/close_side',
+            name: 'County Road 276',
+            geometry: {
+                type: 'LineString',
+                coordinates: [
+                    [-116.4876, 48.33245],
+                    [-116.4864, 48.33245]
+                ]
+            }
+        }
+    ];
+    const proxPlacements = projectRoadLabels(sceneContext, dupRoads, {
+        geometryOk: true,
+        width: WIDTH,
+        height: HEIGHT,
+        centroid: job.centroid
+    });
+    assert.strictEqual(proxPlacements.length, 1, 'duplicate road name should dedupe to 1 label');
+    assert.strictEqual(proxPlacements[0].id, 'way/close_side', 'closer side road must win over farther longer road');
 
     // 6. A/B composite and outputWriter verification
     const basePng = await createSyntheticBasePng();

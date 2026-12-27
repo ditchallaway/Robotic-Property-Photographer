@@ -13,6 +13,73 @@
     var NEAR_PLANE_DIST = 1.0;
     var VIEWPORT_EDGE_PAD = 8;
     var BBOX_PAD = 6;
+    var PARCEL_BBOX_PAD = 4;
+    var DIST_EPS = 1e-3;
+
+    function clamp01(value) {
+        return Math.max(0, Math.min(1, value));
+    }
+
+    function normalizeCentroid(centroid) {
+        var lon;
+        var lat;
+        if (Array.isArray(centroid) && centroid.length >= 2) {
+            lon = centroid[0];
+            lat = centroid[1];
+        } else if (isPlainObject(centroid)) {
+            if (centroid.type === 'Point' && Array.isArray(centroid.coordinates) && centroid.coordinates.length >= 2) {
+                lon = centroid.coordinates[0];
+                lat = centroid.coordinates[1];
+            } else {
+                lon = centroid.lon !== undefined ? centroid.lon : centroid.lng;
+                lat = centroid.lat;
+            }
+        }
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+            return null;
+        }
+        if (lon < -180 || lon > 180 || lat < -90 || lat > 90) {
+            return null;
+        }
+        return { lon: lon, lat: lat };
+    }
+
+    /**
+     * Equirectangular distance in meters from (lon, lat) to segment [(lon0, lat0), (lon1, lat1)].
+     */
+    function pointToSegmentDistMeters(lon, lat, lon0, lat0, lon1, lat1) {
+        var cosLat = Math.cos((lat * Math.PI) / 180);
+        var mPerDegLat = 110540;
+        var mPerDegLon = 111320 * cosLat;
+
+        var x0 = (lon0 - lon) * mPerDegLon;
+        var y0 = (lat0 - lat) * mPerDegLat;
+        var x1 = (lon1 - lon) * mPerDegLon;
+        var y1 = (lat1 - lat) * mPerDegLat;
+
+        var dx = x1 - x0;
+        var dy = y1 - y0;
+        var lenSq = dx * dx + dy * dy;
+        if (lenSq <= 0) {
+            return Math.hypot(x0, y0);
+        }
+        var t = clamp01(-(x0 * dx + y0 * dy) / lenSq);
+        return Math.hypot(x0 + t * dx, y0 + t * dy);
+    }
+
+    function pointToSegmentDist2d(px, py, x0, y0, x1, y1) {
+        var dx = x1 - x0;
+        var dy = y1 - y0;
+        var lenSq = dx * dx + dy * dy;
+        if (lenSq <= 0) {
+            return { dist: Math.hypot(px - x0, py - y0), t: 0 };
+        }
+        var t = clamp01(((px - x0) * dx + (py - y0) * dy) / lenSq);
+        return {
+            dist: Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy)),
+            t: t
+        };
+    }
 
     function isPlainObject(value) {
         return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -241,7 +308,9 @@
             x0: x0 + t0 * dx,
             y0: y0 + t0 * dy,
             x1: x0 + t1 * dx,
-            y1: y0 + t1 * dy
+            y1: y0 + t1 * dy,
+            t0: t0,
+            t1: t1
         };
     }
 
@@ -279,7 +348,7 @@
 
     function clipWorldSegmentToNearPlane(p0, p1, camera) {
         if (!camera || !camera.positionWC || !camera.directionWC) {
-            return [p0, p1];
+            return { p0: p0, p1: p1, s0: 0, s1: 1 };
         }
 
         var camPos = camera.positionWC;
@@ -295,7 +364,7 @@
             return null;
         }
         if (in0 && in1) {
-            return [p0, p1];
+            return { p0: p0, p1: p1, s0: 0, s1: 1 };
         }
 
         var denom = d1 - d0;
@@ -309,7 +378,9 @@
             z: p0.z + t * (p1.z - p0.z)
         };
 
-        return in0 ? [p0, clipped] : [clipped, p1];
+        return in0
+            ? { p0: p0, p1: clipped, s0: 0, s1: t }
+            : { p0: clipped, p1: p1, s0: t, s1: 1 };
     }
 
     function getWorldToWindowFn(sceneContext, Cesium) {
@@ -362,20 +433,145 @@
         for (var i = 0; i < segments.length; i++) {
             var seg = segments[i];
             if (!current) {
-                current = [{ x: seg.x0, y: seg.y0 }, { x: seg.x1, y: seg.y1 }];
+                current = {
+                    points: [{ x: seg.x0, y: seg.y0 }, { x: seg.x1, y: seg.y1 }],
+                    minGeoDistMeters: seg.geoDist,
+                    minScreenDistPx: seg.screenDist
+                };
                 chains.push(current);
                 continue;
             }
-            var tail = current[current.length - 1];
+            var tail = current.points[current.points.length - 1];
             if (Math.hypot(tail.x - seg.x0, tail.y - seg.y0) <= EPS) {
-                current.push({ x: seg.x1, y: seg.y1 });
+                current.points.push({ x: seg.x1, y: seg.y1 });
+                if (seg.geoDist < current.minGeoDistMeters) {
+                    current.minGeoDistMeters = seg.geoDist;
+                }
+                if (seg.screenDist < current.minScreenDistPx) {
+                    current.minScreenDistPx = seg.screenDist;
+                }
             } else {
-                current = [{ x: seg.x0, y: seg.y0 }, { x: seg.x1, y: seg.y1 }];
+                current = {
+                    points: [{ x: seg.x0, y: seg.y0 }, { x: seg.x1, y: seg.y1 }],
+                    minGeoDistMeters: seg.geoDist,
+                    minScreenDistPx: seg.screenDist
+                };
                 chains.push(current);
             }
         }
 
         return chains;
+    }
+
+    function findClosestFractionOnChain(chain, targetPt) {
+        var totalLen = measureChainLength(chain);
+        if (totalLen <= 0 || !targetPt) {
+            return 0.5;
+        }
+
+        var bestDist = Infinity;
+        var bestArc = totalLen * 0.5;
+        var walked = 0;
+
+        for (var i = 1; i < chain.length; i++) {
+            var a = chain[i - 1];
+            var b = chain[i];
+            var segLen = Math.hypot(b.x - a.x, b.y - a.y);
+            if (segLen <= 0) {
+                continue;
+            }
+            var hit = pointToSegmentDist2d(targetPt.x, targetPt.y, a.x, a.y, b.x, b.y);
+            if (hit.dist < bestDist) {
+                bestDist = hit.dist;
+                bestArc = walked + segLen * hit.t;
+            }
+            walked += segLen;
+        }
+
+        return clamp01(bestArc / totalLen);
+    }
+
+    function buildPlacementFractions(closestFraction) {
+        var raw = [
+            closestFraction,
+            clamp01(closestFraction - 0.15),
+            clamp01(closestFraction + 0.15),
+            clamp01(closestFraction - 0.30),
+            clamp01(closestFraction + 0.30)
+        ].concat(PLACEMENT_FRACTIONS);
+
+        var deduped = [];
+        for (var i = 0; i < raw.length; i++) {
+            var f = raw[i];
+            var seen = false;
+            for (var j = 0; j < deduped.length; j++) {
+                if (Math.abs(deduped[j] - f) < 0.02) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                deduped.push(f);
+            }
+        }
+        return deduped;
+    }
+
+    function computeParcelBbox(boundaryRings, scene, Cesium, worldToWindow, defaultElevation, scaleX, scaleY) {
+        if (!Array.isArray(boundaryRings) || !Array.isArray(boundaryRings[0]) || boundaryRings[0].length === 0) {
+            return null;
+        }
+        var outer = boundaryRings[0];
+        var left = Infinity;
+        var top = Infinity;
+        var right = -Infinity;
+        var bottom = -Infinity;
+        var found = false;
+
+        for (var i = 0; i < outer.length; i++) {
+            var pt = normalizeCoordPoint(outer[i]);
+            if (!pt) continue;
+            var world = toCartesian(pt, scene, Cesium, defaultElevation);
+            var sp = projectPoint(world, scene, worldToWindow, scaleX, scaleY);
+            if (!sp) continue;
+            found = true;
+            if (sp.x < left) left = sp.x;
+            if (sp.y < top) top = sp.y;
+            if (sp.x > right) right = sp.x;
+            if (sp.y > bottom) bottom = sp.y;
+        }
+
+        if (!found) {
+            return null;
+        }
+        return {
+            left: Math.floor(left - PARCEL_BBOX_PAD),
+            top: Math.floor(top - PARCEL_BBOX_PAD),
+            right: Math.ceil(right + PARCEL_BBOX_PAD),
+            bottom: Math.ceil(bottom + PARCEL_BBOX_PAD)
+        };
+    }
+
+    function isBetterChain(candidate, currentBest) {
+        if (!currentBest) {
+            return true;
+        }
+        var candMeetsMin = candidate.length >= MIN_VISIBLE_LENGTH_PX;
+        var bestMeetsMin = currentBest.length >= MIN_VISIBLE_LENGTH_PX;
+        if (candMeetsMin !== bestMeetsMin) {
+            return candMeetsMin;
+        }
+        if (candMeetsMin && bestMeetsMin) {
+            var aGeoFinite = Number.isFinite(candidate.minGeoDistMeters);
+            var bGeoFinite = Number.isFinite(currentBest.minGeoDistMeters);
+            if (aGeoFinite && bGeoFinite && Math.abs(candidate.minGeoDistMeters - currentBest.minGeoDistMeters) > DIST_EPS) {
+                return candidate.minGeoDistMeters < currentBest.minGeoDistMeters;
+            }
+            if (Math.abs(candidate.minScreenDistPx - currentBest.minScreenDistPx) > DIST_EPS) {
+                return candidate.minScreenDistPx < currentBest.minScreenDistPx;
+            }
+        }
+        return candidate.length > currentBest.length;
     }
 
     function measureChainLength(chain) {
@@ -434,6 +630,14 @@
         if (aHasPrio !== bHasPrio) {
             return aHasPrio ? -1 : 1;
         }
+        var aGeoFinite = Number.isFinite(a.visibleGeoDistMeters);
+        var bGeoFinite = Number.isFinite(b.visibleGeoDistMeters);
+        if (aGeoFinite && bGeoFinite && Math.abs(a.visibleGeoDistMeters - b.visibleGeoDistMeters) > DIST_EPS) {
+            return a.visibleGeoDistMeters - b.visibleGeoDistMeters;
+        }
+        if (Math.abs(a.bestChainScreenDist - b.bestChainScreenDist) > DIST_EPS) {
+            return a.bestChainScreenDist - b.bestChainScreenDist;
+        }
         if (b.visibleLength !== a.visibleLength) {
             return b.visibleLength - a.visibleLength;
         }
@@ -466,7 +670,7 @@
         var width = opts.width || 2048;
         var height = opts.height || 1536;
         var defaultElevation = Number.isFinite(opts.defaultElevation) ? opts.defaultElevation : 100;
-        var margin = opts.margin !== undefined ? opts.margin : 64;
+        var margin = opts.margin !== undefined ? opts.margin : 24;
         var maxLabels = opts.maxLabels !== undefined ? opts.maxLabels : 8;
         var fontSize = opts.fontSize !== undefined ? opts.fontSize : 26;
 
@@ -480,6 +684,17 @@
                 scaleY = height / scene.canvas.clientHeight;
             }
         }
+
+        var parcelCentroid = normalizeCentroid(opts.centroid);
+        var parcelScreenPt = null;
+        if (parcelCentroid) {
+            var centroidWorld = toCartesian([parcelCentroid.lon, parcelCentroid.lat], scene, Cesium, defaultElevation);
+            parcelScreenPt = projectPoint(centroidWorld, scene, worldToWindow, scaleX, scaleY);
+        }
+        if (!parcelScreenPt) {
+            parcelScreenPt = { x: width / 2, y: height / 2 };
+        }
+        var parcelBbox = computeParcelBbox(opts.boundaryRings, scene, Cesium, worldToWindow, defaultElevation, scaleX, scaleY);
 
         var clipRect = {
             minX: margin,
@@ -503,8 +718,8 @@
             }
 
             var visibleLength = 0;
-            var bestChain = null;
-            var bestChainLength = 0;
+            var visibleGeoDistMeters = Infinity;
+            var bestChainMeta = null;
 
             for (var pIdx = 0; pIdx < polylines.length; pIdx++) {
                 var line = polylines[pIdx];
@@ -515,35 +730,62 @@
 
                 var clippedSegments = [];
                 for (var sIdx = 1; sIdx < worldPts.length; sIdx++) {
+                    var ptA = line[sIdx - 1];
+                    var ptB = line[sIdx];
                     var nearClipped = clipWorldSegmentToNearPlane(worldPts[sIdx - 1], worldPts[sIdx], camera);
                     if (!nearClipped) {
                         continue;
                     }
 
-                    var sp0 = projectPoint(nearClipped[0], scene, worldToWindow, scaleX, scaleY);
-                    var sp1 = projectPoint(nearClipped[1], scene, worldToWindow, scaleX, scaleY);
+                    var sp0 = projectPoint(nearClipped.p0, scene, worldToWindow, scaleX, scaleY);
+                    var sp1 = projectPoint(nearClipped.p1, scene, worldToWindow, scaleX, scaleY);
                     if (!sp0 || !sp1) {
                         continue;
                     }
 
                     var seg2d = clipSegmentToRect(sp0.x, sp0.y, sp1.x, sp1.y, clipRect);
                     if (seg2d) {
+                        var u0 = nearClipped.s0 + seg2d.t0 * (nearClipped.s1 - nearClipped.s0);
+                        var u1 = nearClipped.s0 + seg2d.t1 * (nearClipped.s1 - nearClipped.s0);
+                        var vLon0 = ptA[0] + u0 * (ptB[0] - ptA[0]);
+                        var vLat0 = ptA[1] + u0 * (ptB[1] - ptA[1]);
+                        var vLon1 = ptA[0] + u1 * (ptB[0] - ptA[0]);
+                        var vLat1 = ptA[1] + u1 * (ptB[1] - ptA[1]);
+                        var segGeoDist = parcelCentroid
+                            ? pointToSegmentDistMeters(parcelCentroid.lon, parcelCentroid.lat, vLon0, vLat0, vLon1, vLat1)
+                            : Infinity;
+                        var segScreenDist = pointToSegmentDist2d(
+                            parcelScreenPt.x, parcelScreenPt.y,
+                            seg2d.x0, seg2d.y0, seg2d.x1, seg2d.y1
+                        ).dist;
+
+                        if (segGeoDist < visibleGeoDistMeters) {
+                            visibleGeoDistMeters = segGeoDist;
+                        }
+                        seg2d.geoDist = segGeoDist;
+                        seg2d.screenDist = segScreenDist;
                         clippedSegments.push(seg2d);
                     }
                 }
 
                 var chains = buildChainsFromSegments(clippedSegments);
                 for (var cIdx = 0; cIdx < chains.length; cIdx++) {
-                    var chainLen = measureChainLength(chains[cIdx]);
+                    var chainObj = chains[cIdx];
+                    var chainLen = measureChainLength(chainObj.points);
                     visibleLength += chainLen;
-                    if (chainLen > bestChainLength) {
-                        bestChainLength = chainLen;
-                        bestChain = chains[cIdx];
+                    var chainMeta = {
+                        points: chainObj.points,
+                        length: chainLen,
+                        minGeoDistMeters: chainObj.minGeoDistMeters,
+                        minScreenDistPx: chainObj.minScreenDistPx
+                    };
+                    if (isBetterChain(chainMeta, bestChainMeta)) {
+                        bestChainMeta = chainMeta;
                     }
                 }
             }
 
-            if (visibleLength < MIN_VISIBLE_LENGTH_PX || !bestChain) {
+            if (visibleLength < MIN_VISIBLE_LENGTH_PX || !bestChainMeta) {
                 continue;
             }
 
@@ -551,8 +793,10 @@
                 id: road.id !== undefined ? road.id : (road.osm_id !== undefined ? road.osm_id : 'road_' + i),
                 text: text,
                 priority: Number.isFinite(road.priority) ? road.priority : NaN,
+                visibleGeoDistMeters: visibleGeoDistMeters,
+                bestChainScreenDist: bestChainMeta.minScreenDistPx,
                 visibleLength: visibleLength,
-                bestChain: bestChain,
+                bestChain: bestChainMeta.points,
                 inputIndex: i
             });
         }
@@ -574,42 +818,56 @@
 
             var boxWidth = Math.ceil(candidate.text.length * charWidth + padX * 2);
             var boxHeight = Math.ceil(fontSize + padY * 2);
+            var closestFraction = findClosestFractionOnChain(candidate.bestChain, parcelScreenPt);
+            var fractions = buildPlacementFractions(closestFraction);
+            var chosen = null;
 
-            for (var fIdx = 0; fIdx < PLACEMENT_FRACTIONS.length; fIdx++) {
-                var sample = sampleChainAtFraction(candidate.bestChain, PLACEMENT_FRACTIONS[fIdx]);
-                if (!sample) {
-                    continue;
-                }
-
-                var bbox = computeLabelBbox(sample.x, sample.y, boxWidth, boxHeight, sample.angleDeg, BBOX_PAD);
-                if (!bboxInsideRect(bbox, width, height, VIEWPORT_EDGE_PAD)) {
-                    continue;
-                }
-
-                var collides = false;
-                for (var placedIdx = 0; placedIdx < placements.length; placedIdx++) {
-                    if (bboxesOverlap(bbox, placements[placedIdx].bbox)) {
-                        collides = true;
-                        break;
+            // Pass 1: avoid parcel bbox + label overlaps; Pass 2: allow parcel bbox touch if needed
+            for (var pass = 0; pass < 2 && !chosen; pass++) {
+                var avoidParcel = pass === 0 && parcelBbox !== null;
+                for (var fIdx = 0; fIdx < fractions.length; fIdx++) {
+                    var sample = sampleChainAtFraction(candidate.bestChain, fractions[fIdx]);
+                    if (!sample) {
+                        continue;
                     }
-                }
-                if (collides) {
-                    continue;
-                }
 
+                    var bbox = computeLabelBbox(sample.x, sample.y, boxWidth, boxHeight, sample.angleDeg, BBOX_PAD);
+                    if (!bboxInsideRect(bbox, width, height, VIEWPORT_EDGE_PAD)) {
+                        continue;
+                    }
+                    if (avoidParcel && bboxesOverlap(bbox, parcelBbox)) {
+                        continue;
+                    }
+
+                    var collides = false;
+                    for (var placedIdx = 0; placedIdx < placements.length; placedIdx++) {
+                        if (bboxesOverlap(bbox, placements[placedIdx].bbox)) {
+                            collides = true;
+                            break;
+                        }
+                    }
+                    if (collides) {
+                        continue;
+                    }
+
+                    chosen = { sample: sample, bbox: bbox };
+                    break;
+                }
+            }
+
+            if (chosen) {
                 seenText[dedupeKey] = true;
                 placements.push({
                     id: candidate.id,
                     text: candidate.text,
-                    x: sample.x,
-                    y: sample.y,
-                    angleDeg: sample.angleDeg,
+                    x: chosen.sample.x,
+                    y: chosen.sample.y,
+                    angleDeg: chosen.sample.angleDeg,
                     boxWidth: boxWidth,
                     boxHeight: boxHeight,
                     fontSize: fontSize,
-                    bbox: bbox
+                    bbox: chosen.bbox
                 });
-                break;
             }
         }
 

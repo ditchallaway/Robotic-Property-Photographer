@@ -232,6 +232,8 @@ window.addEventListener('load', async function() {
             return window.RoadLabels.projectRoadLabels(viewer, ctx.roads, Object.assign({}, opts, {
                 geometryOk: ctx.geometryOk,
                 defaultElevation: elev,
+                centroid: centroid,
+                boundaryRings: rings,
                 Cesium: window.Cesium
             }));
         };
