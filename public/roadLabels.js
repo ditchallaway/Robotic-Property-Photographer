@@ -45,9 +45,10 @@
     }
 
     /**
-     * Equirectangular distance in meters from (lon, lat) to segment [(lon0, lat0), (lon1, lat1)].
+     * Equirectangular distance in meters and segment fraction t in [0, 1] from (lon, lat)
+     * to segment [(lon0, lat0), (lon1, lat1)].
      */
-    function pointToSegmentDistMeters(lon, lat, lon0, lat0, lon1, lat1) {
+    function pointToSegmentGeoHit(lon, lat, lon0, lat0, lon1, lat1) {
         var cosLat = Math.cos((lat * Math.PI) / 180);
         var mPerDegLat = 110540;
         var mPerDegLon = 111320 * cosLat;
@@ -61,10 +62,17 @@
         var dy = y1 - y0;
         var lenSq = dx * dx + dy * dy;
         if (lenSq <= 0) {
-            return Math.hypot(x0, y0);
+            return { dist: Math.hypot(x0, y0), t: 0 };
         }
         var t = clamp01(-(x0 * dx + y0 * dy) / lenSq);
-        return Math.hypot(x0 + t * dx, y0 + t * dy);
+        return {
+            dist: Math.hypot(x0 + t * dx, y0 + t * dy),
+            t: t
+        };
+    }
+
+    function pointToSegmentDistMeters(lon, lat, lon0, lat0, lon1, lat1) {
+        return pointToSegmentGeoHit(lon, lat, lon0, lat0, lon1, lat1).dist;
     }
 
     function pointToSegmentDist2d(px, py, x0, y0, x1, y1) {
@@ -434,7 +442,10 @@
             var seg = segments[i];
             if (!current) {
                 current = {
-                    points: [{ x: seg.x0, y: seg.y0 }, { x: seg.x1, y: seg.y1 }],
+                    points: [
+                        { x: seg.x0, y: seg.y0, lon: seg.lon0, lat: seg.lat0 },
+                        { x: seg.x1, y: seg.y1, lon: seg.lon1, lat: seg.lat1 }
+                    ],
                     minGeoDistMeters: seg.geoDist,
                     minScreenDistPx: seg.screenDist
                 };
@@ -443,7 +454,7 @@
             }
             var tail = current.points[current.points.length - 1];
             if (Math.hypot(tail.x - seg.x0, tail.y - seg.y0) <= EPS) {
-                current.points.push({ x: seg.x1, y: seg.y1 });
+                current.points.push({ x: seg.x1, y: seg.y1, lon: seg.lon1, lat: seg.lat1 });
                 if (seg.geoDist < current.minGeoDistMeters) {
                     current.minGeoDistMeters = seg.geoDist;
                 }
@@ -452,7 +463,10 @@
                 }
             } else {
                 current = {
-                    points: [{ x: seg.x0, y: seg.y0 }, { x: seg.x1, y: seg.y1 }],
+                    points: [
+                        { x: seg.x0, y: seg.y0, lon: seg.lon0, lat: seg.lat0 },
+                        { x: seg.x1, y: seg.y1, lon: seg.lon1, lat: seg.lat1 }
+                    ],
                     minGeoDistMeters: seg.geoDist,
                     minScreenDistPx: seg.screenDist
                 };
@@ -463,29 +477,62 @@
         return chains;
     }
 
-    function findClosestFractionOnChain(chain, targetPt) {
+    function findClosestFractionOnChain(chain, parcelCentroid, targetPt) {
         var totalLen = measureChainLength(chain);
-        if (totalLen <= 0 || !targetPt) {
+        if (totalLen <= 0 || (!parcelCentroid && !targetPt)) {
             return 0.5;
         }
 
+        var useGeo = Boolean(parcelCentroid);
         var bestDist = Infinity;
         var bestArc = totalLen * 0.5;
         var walked = 0;
+        var foundGeo = false;
 
-        for (var i = 1; i < chain.length; i++) {
-            var a = chain[i - 1];
-            var b = chain[i];
-            var segLen = Math.hypot(b.x - a.x, b.y - a.y);
-            if (segLen <= 0) {
-                continue;
+        if (useGeo) {
+            for (var i = 1; i < chain.length; i++) {
+                var a = chain[i - 1];
+                var b = chain[i];
+                var segLen = Math.hypot(b.x - a.x, b.y - a.y);
+                if (segLen <= 0) {
+                    continue;
+                }
+                if (
+                    Number.isFinite(a.lon) && Number.isFinite(a.lat) &&
+                    Number.isFinite(b.lon) && Number.isFinite(b.lat)
+                ) {
+                    foundGeo = true;
+                    var geoHit = pointToSegmentGeoHit(
+                        parcelCentroid.lon, parcelCentroid.lat,
+                        a.lon, a.lat, b.lon, b.lat
+                    );
+                    if (geoHit.dist < bestDist) {
+                        bestDist = geoHit.dist;
+                        bestArc = walked + segLen * geoHit.t;
+                    }
+                }
+                walked += segLen;
             }
-            var hit = pointToSegmentDist2d(targetPt.x, targetPt.y, a.x, a.y, b.x, b.y);
-            if (hit.dist < bestDist) {
-                bestDist = hit.dist;
-                bestArc = walked + segLen * hit.t;
+        }
+
+        if (!foundGeo && targetPt) {
+            bestDist = Infinity;
+            bestArc = totalLen * 0.5;
+            walked = 0;
+            for (var j = 1; j < chain.length; j++) {
+                var pA = chain[j - 1];
+                var pB = chain[j];
+                var sLen = Math.hypot(pB.x - pA.x, pB.y - pA.y);
+                if (sLen <= 0) {
+                    continue;
+                }
+                var hit = pointToSegmentDist2d(targetPt.x, targetPt.y, pA.x, pA.y, pB.x, pB.y);
+                if (hit.dist < bestDist) {
+                    bestDist = hit.dist;
+                    bestArc = walked + sLen * hit.t;
+                }
+                walked += sLen;
             }
-            walked += segLen;
         }
 
         return clamp01(bestArc / totalLen);
@@ -762,6 +809,10 @@
                         if (segGeoDist < visibleGeoDistMeters) {
                             visibleGeoDistMeters = segGeoDist;
                         }
+                        seg2d.lon0 = vLon0;
+                        seg2d.lat0 = vLat0;
+                        seg2d.lon1 = vLon1;
+                        seg2d.lat1 = vLat1;
                         seg2d.geoDist = segGeoDist;
                         seg2d.screenDist = segScreenDist;
                         clippedSegments.push(seg2d);
@@ -818,7 +869,7 @@
 
             var boxWidth = Math.ceil(candidate.text.length * charWidth + padX * 2);
             var boxHeight = Math.ceil(fontSize + padY * 2);
-            var closestFraction = findClosestFractionOnChain(candidate.bestChain, parcelScreenPt);
+            var closestFraction = findClosestFractionOnChain(candidate.bestChain, parcelCentroid, parcelScreenPt);
             var fractions = buildPlacementFractions(closestFraction);
             var chosen = null;
 

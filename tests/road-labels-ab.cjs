@@ -186,6 +186,48 @@ async function runOfflineAbTest() {
     assert.strictEqual(proxPlacements.length, 1, 'duplicate road name should dedupe to 1 label');
     assert.strictEqual(proxPlacements[0].id, 'way/close_side', 'closer side road must win over farther longer road');
 
+    // 5c. Geo-anchor check: under perspective foreshortening where the far geo end sits
+    // closer to screen center than the near geo end, label must still anchor near the geo-closest end.
+    const perspectiveScene = {
+        scene: { canvas: { clientWidth: WIDTH, clientHeight: HEIGHT }, globe: { getHeight: () => 269 } },
+        camera: null,
+        Cesium: {
+            Cartesian3: { fromDegrees: (lon, lat, alt) => ({ lon, lat, alt, x: lon, y: lat, z: alt }) },
+            Cartographic: { fromDegrees: (lon, lat) => ({ lon, lat }) },
+            SceneTransforms: {
+                worldToWindowCoordinates: (_scene, pos) => {
+                    // Centroid (-93.2925, 37.8654) projects to (1024, 900).
+                    // Near road end (-93.2935, 37.8654) projects far right (1800, 900).
+                    // Far road end (-93.2935, 37.8580) foreshortens near screen center (1050, 780).
+                    if (Math.abs(pos.lat - 37.8580) < 0.001) return { x: 1050, y: 780 };
+                    if (Math.abs(pos.lon - (-93.2935)) < 0.0002) return { x: 1800, y: 900 };
+                    return { x: 1024, y: 900 };
+                }
+            }
+        }
+    };
+    const geoAnchorPlacements = projectRoadLabels(perspectiveScene, [{
+        id: 'way/perspective_road',
+        name: 'County Road 276',
+        geometry: {
+            type: 'LineString',
+            coordinates: [
+                [-93.2935, 37.8654],
+                [-93.2935, 37.8580]
+            ]
+        }
+    }], {
+        geometryOk: true,
+        width: WIDTH,
+        height: HEIGHT,
+        centroid: { lon: -93.2925, lat: 37.8654 }
+    });
+    assert.strictEqual(geoAnchorPlacements.length, 1);
+    assert.ok(
+        geoAnchorPlacements[0].x > 1400,
+        `expected label anchored near geo-closest end (x > 1400), got x=${geoAnchorPlacements[0].x}`
+    );
+
     // 6. A/B composite and outputWriter verification
     const basePng = await createSyntheticBasePng();
     const flagOffPng = await compositeRoadLabels(basePng, [], { width: WIDTH, height: HEIGHT });
