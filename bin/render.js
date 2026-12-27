@@ -40,6 +40,13 @@ async function main() {
             args.splice(noValidateFlagIndex, 1);
         }
 
+        // Parse --road-labels flag (off by default; also honors ENABLE_ROAD_LABELS=true)
+        const roadLabelsFlagIndex = args.indexOf('--road-labels');
+        const roadLabelsFlag = roadLabelsFlagIndex !== -1;
+        if (roadLabelsFlag) {
+            args.splice(roadLabelsFlagIndex, 1);
+        }
+
         // Parse --output flag
         const outputFlagIndex = args.indexOf('--output');
         if (outputFlagIndex !== -1 && args[outputFlagIndex + 1]) {
@@ -111,7 +118,11 @@ async function main() {
             }
         };
 
-        const result = await renderPropertyPhoto(normalizedJob, onProgress, { fast: isFast, skipValidation });
+        const result = await renderPropertyPhoto(normalizedJob, onProgress, {
+            fast: isFast,
+            skipValidation,
+            roadLabels: roadLabelsFlag ? true : undefined
+        });
         
         for (const shot of result.shots) {
             let shotPath = finalPath;

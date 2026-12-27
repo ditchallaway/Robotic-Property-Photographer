@@ -12,6 +12,7 @@
     "test:job-parser": "node tests/job-parser.cjs",
     "test:cardinal": "node tests/cardinal.js",
     "test:nadir": "node tests/nadir.js",
+    "test:road-labels": "node tests/road-labels-ab.cjs",
     "postinstall": "node scripts/copy-assets.cjs",
     "clean": "rm -rf node_modules package-lock.json public/cesium"
   },

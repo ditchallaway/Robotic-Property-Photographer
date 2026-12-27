@@ -182,6 +182,42 @@
             "enum": ["overhead", "north", "east", "south", "west"]
           },
           "uniqueItems": true
+        },
+        "roads": {
+          "description": "Optional array of OSM way[highway] road records for deterministic road-label projection (gated off by default via --road-labels / ENABLE_ROAD_LABELS=true and geometryOk === true).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": ["string", "number"] },
+              "name": { "type": "string" },
+              "ref": { "type": "string" },
+              "alt_name": { "type": "string" },
+              "label": { "type": "string" },
+              "highway": { "type": "string" },
+              "priority": { "type": "number" },
+              "geometryOk": { "type": "boolean" },
+              "tags": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "ref": { "type": "string" },
+                  "alt_name": { "type": "string" }
+                }
+              },
+              "geometry": {
+                "description": "Road polyline geometry (GeoJSON LineString/MultiLineString or coordinate array)."
+              }
+            }
+          }
+        },
+        "geometryOk": {
+          "description": "Optional boolean gate indicating road geometry passed upstream validation. Road labels only project when strictly true.",
+          "type": "boolean"
+        },
+        "metadata": {
+          "description": "Optional upstream payload metadata (e.g., geometryOk, source) forwarded to the renderer's /api/job endpoint without altering shot output JSON.",
+          "type": "object"
         }
       }
     }
