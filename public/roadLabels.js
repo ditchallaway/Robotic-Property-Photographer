@@ -165,7 +165,8 @@
             tags.name,
             tags.ref,
             tags.alt_name,
-            road.label
+            road.label,
+            road.displayName
         ];
 
         for (var i = 0; i < candidates.length; i++) {
@@ -252,7 +253,7 @@
             return polylines;
         }
 
-        var sources = [geometry, road.coordinates, road.polyline, road.points];
+        var sources = [geometry, road.polylines, road.coordinates, road.polyline, road.points];
         for (var s = 0; s < sources.length; s++) {
             var src = sources[s];
             if (!Array.isArray(src) || src.length === 0) {

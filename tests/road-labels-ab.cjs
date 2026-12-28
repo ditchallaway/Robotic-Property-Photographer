@@ -228,6 +228,26 @@ async function runOfflineAbTest() {
         `expected label anchored near geo-closest end (x > 1400), got x=${geoAnchorPlacements[0].x}`
     );
 
+    // 5d. n8n Canonical Roads shape compatibility (displayName + polylines with { lat, lng })
+    const canonicalPlacements = projectRoadLabels(sceneContext, [{
+        displayName: 'Apple Ln',
+        aliases: [],
+        priority: 1,
+        highway: 'residential',
+        distanceMeters: 65,
+        polylines: [[
+            { lat: 48.33245, lng: -116.4876 },
+            { lat: 48.33245, lng: -116.4864 }
+        ]]
+    }], {
+        geometryOk: true,
+        width: WIDTH,
+        height: HEIGHT,
+        centroid: job.centroid
+    });
+    assert.strictEqual(canonicalPlacements.length, 1, 'Canonical Roads shape must produce 1 placement');
+    assert.strictEqual(canonicalPlacements[0].text, 'Apple Ln', 'displayName must be used when name is absent');
+
     // 6. A/B composite and outputWriter verification
     const basePng = await createSyntheticBasePng();
     const flagOffPng = await compositeRoadLabels(basePng, [], { width: WIDTH, height: HEIGHT });
